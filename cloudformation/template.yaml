@@ -56,6 +56,18 @@ Parameters:
       - PriceClass_All
     Description: "CloudFront price class (edge location coverage)"
 
+  AlternateDomainNames:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: "Optional comma-separated custom domain names (CNAMEs) for the distribution. Requires AcmCertificateArn. Each domain must not already be attached to another CloudFront distribution"
+
+  AcmCertificateArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-zA-Z-]*:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+)?$"
+    ConstraintDescription: "Must be empty or an ACM certificate ARN in us-east-1 (CloudFront only accepts certificates from us-east-1)"
+    Description: "Optional ARN of an ACM certificate in us-east-1 that covers AlternateDomainNames. Leave empty to use the CloudFront default certificate"
+
   CiSuffix:
     Type: String
     Default: ""
@@ -63,11 +75,29 @@ Parameters:
 
 Conditions:
   HasCiSuffix: !Not [!Equals [!Ref CiSuffix, '']]
+  HasAlternateDomainNames: !Not [!Equals [!Join ['', !Ref AlternateDomainNames], '']]
+  HasAcmCertificate: !Not [!Equals [!Ref AcmCertificateArn, '']]
+
+Rules:
+  AcmCertificateRequiredForAlternateDomainNames:
+    RuleCondition: !Condition HasAlternateDomainNames
+    Assertions:
+      - Assert: !Condition HasAcmCertificate
+        AssertDescription: "AcmCertificateArn is required when AlternateDomainNames is set"
 
 Resources:
   CiOriginBucket:
     Type: AWS::S3::Bucket
     Condition: HasCiSuffix
+    Metadata:
+      com.aws.cloudformation:
+        Context:
+          why: "Creates a private, versioned origin bucket for CI/CD deployments so each CiSuffix gets its own isolated origin instead of the existing OriginBucketName"
+          trust:
+            src: CLAUDE.md
+            conf: high
+          must:
+            - "The bucket must be emptied, including all object versions, before the stack is deleted, because CloudFormation cannot delete a non-empty bucket"
     Properties:
       BucketName: !Sub '${ProjectName}-cfn-ci-${AWS::AccountId}-${Environment}-${AWS::Region}-${CiSuffix}'
       VersioningConfiguration:
@@ -82,6 +112,15 @@ Resources:
 
   OriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
+    Metadata:
+      com.aws.cloudformation:
+        Context:
+          why: "Keeps the S3 origin bucket private: CloudFront signs every origin request with SigV4, so the bucket needs no public access and the bucket policy can grant s3:GetObject only to this distribution"
+          trust:
+            src: CLAUDE.md
+            conf: high
+          must:
+            - "SigningProtocol must be sigv4 and SigningBehavior must be always, otherwise CloudFront origin requests are not signed and the private bucket returns AccessDenied"
     Properties:
       OriginAccessControlConfig:
         Name: !If
@@ -98,6 +137,16 @@ Resources:
 
   CloudFrontDistribution:
     Type: AWS::CloudFront::Distribution
+    Metadata:
+      com.aws.cloudformation:
+        Context:
+          why: "Serves the static site from the S3 origin over HTTPS at the edge, with OAC access to the private bucket, HTTP/2 and HTTP/3, compression, and the CachingOptimized cache policy"
+          trust:
+            src: CLAUDE.md
+            conf: high
+          must:
+            - "The origin DomainName must be the S3 REST endpoint, not the S3 website endpoint, because OAC does not work with website endpoints"
+            - "Custom domains require an ACM certificate in us-east-1 covering every alternate domain name; without one CloudFront rejects the Aliases"
     Properties:
       DistributionConfig:
         Enabled: true
@@ -107,6 +156,11 @@ Resources:
         HttpVersion: http2and3
         IPV6Enabled: true
         PriceClass: !Ref PriceClass
+        # Omitted entirely when no alternate domain names are supplied
+        Aliases: !If
+          - HasAlternateDomainNames
+          - !Ref AlternateDomainNames
+          - !Ref AWS::NoValue
         Origins:
           - Id: S3Origin
             # REST endpoint, not the website endpoint: OAC does not work with website endpoints
@@ -129,8 +183,14 @@ Resources:
           Compress: true
           # Managed-CachingOptimized cache policy
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
+        # ACM certificate enables HTTPS for custom domains (SNI only, TLS 1.2+);
+        # otherwise the CloudFront default certificate is used (no custom domains)
+        ViewerCertificate: !If
+          - HasAcmCertificate
+          - AcmCertificateArn: !Ref AcmCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
       Tags:
         - Key: Name
           Value: !If
@@ -169,3 +229,8 @@ Outputs:
   DistributionDomainName:
     Description: "Domain name of the CloudFront distribution"
     Value: !GetAtt CloudFrontDistribution.DomainName
+
+  AlternateDomainNameList:
+    Condition: HasAlternateDomainNames
+    Description: "Comma-separated custom domain names attached to the distribution (point a CNAME/ALIAS record for each at DistributionDomainName)"
+    Value: !Join [',', !Ref AlternateDomainNames]
