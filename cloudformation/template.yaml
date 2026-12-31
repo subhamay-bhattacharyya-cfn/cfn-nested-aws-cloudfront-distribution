@@ -80,9 +80,10 @@ Conditions:
 
 Rules:
   AcmCertificateRequiredForAlternateDomainNames:
-    RuleCondition: !Condition HasAlternateDomainNames
+    # Rules do not support !Condition, so the same checks are written inline
+    RuleCondition: !Not [!EachMemberEquals [!Ref AlternateDomainNames, '']]
     Assertions:
-      - Assert: !Condition HasAcmCertificate
+      - Assert: !Not [!Equals [!Ref AcmCertificateArn, '']]
         AssertDescription: "AcmCertificateArn is required when AlternateDomainNames is set"
 
 Resources:
