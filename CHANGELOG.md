@@ -2,11 +2,20 @@
 
 ### 🚀 Features
 
+- Add optional WebACLId parameter for AWS WAF integration in CloudFront distribution
+## [Rel-002-20261231144114] - 2026-12-31
+
+### 🚀 Features
+
 - Add support for optional custom domains and CI origin bucket in CloudFront template
 
 ### 🐛 Bug Fixes
 
 - Update rule conditions for ACM certificate and alternate domain names in CloudFront template
+
+### 📚 Documentation
+
+- Update CHANGELOG.md [skip ci]
 ## [Rel-001-20261211180957] - 2026-12-11
 
 ### 🚀 Features
