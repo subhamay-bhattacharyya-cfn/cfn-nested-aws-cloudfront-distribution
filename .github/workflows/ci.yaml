@@ -1,5 +1,5 @@
 name: CI Build Workflow
-description: CI Build Workflow for CloudFormation CloudFront Distribution run by {{ github.actor }}
+description: CI Build Workflow for CloudFront Distribution run by {{ github.actor }}
 
 on:
   workflow_dispatch:
