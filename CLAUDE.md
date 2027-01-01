@@ -11,6 +11,7 @@ This is a **CloudFormation template repository** that provides a reusable nested
 - Nested CloudFormation template (referenced via `TemplateURL`)
 - CloudFront distribution in front of an S3 origin bucket. By default the origin bucket is existing and not created by this template; when `CiSuffix` is set, the template creates a CI origin bucket instead
 - Origin Access Control (sigv4) so the bucket stays private; the bucket policy grants `s3:GetObject` only to this distribution
+- Optional AWS WAF web ACL (`WebACLId`) attached to the distribution; empty means no web ACL
 - Distribution `Name` tag and OAC name built from project, base name, environment, and region (plus CI suffix when set)
 - Website is served only through CloudFront; the distribution uses the S3 REST endpoint, not the S3 website endpoint
 - Releases are created by CI on push to `main`
@@ -92,10 +93,12 @@ CloudFront has no name or description field on the distribution itself. The `Des
 - `DefaultRootObject` (default: `index.html`): Object served at the root URL
 - `PriceClass` (default: `PriceClass_100`): `PriceClass_100`, `PriceClass_200`, or `PriceClass_All`
 - `CiSuffix` (default: empty): Optional suffix for unique CI/CD deployments. When set, the template creates a CI origin bucket and uses it as the origin
+- `WebACLId` (default: empty): Optional WAF web ACL. Accepts a WAFv2 web ACL ARN (`arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>`, CLOUDFRONT scope) or a WAF Classic web ACL ID. Validated by `AllowedPattern` only; existence and scope are not checked until CloudFormation creates the distribution
 
 **Conditions:**
 
 - `HasCiSuffix`: true when `CiSuffix` is non-empty. Switches the bucket, origin, OAC/Name suffixes, and bucket policy target
+- `HasWebACLId`: true when `WebACLId` is non-empty. When false, the distribution's `WebACLId` property is omitted (`AWS::NoValue`)
 
 **Resources:**
 
@@ -114,7 +117,8 @@ CloudFront has no name or description field on the distribution itself. The `Des
 - Origin uses the S3 REST endpoint (`{bucket}.s3.{region}.amazonaws.com`, or the CI bucket's `RegionalDomainName` when `CiSuffix` is set) with OAC. Do not switch it to the S3 website endpoint, because OAC does not work with website endpoints
 - `HttpVersion: http2and3`, IPv6, redirect-to-HTTPS, compression enabled
 - Managed `CachingOptimized` cache policy (`658327ea-f89d-4fab-a63d-7e88639e58f6`), GET/HEAD only
-- Default CloudFront certificate (no custom domain)
+- Default CloudFront certificate unless `AcmCertificateArn` is set (custom domains)
+- `WebACLId` set on the distribution only when `HasWebACLId`
 - Bucket policy statement `AllowCloudFrontServicePrincipalReadOnly` grants `s3:GetObject` to the distribution via `AWS:SourceArn`
 
 **Gotchas:**
@@ -124,12 +128,13 @@ CloudFront has no name or description field on the distribution itself. The `Des
 - `OriginBucketPolicy` is an `AWS::S3::BucketPolicy`, which replaces the target bucket's entire existing policy. When `CiSuffix` is empty, that is the existing origin bucket, which is not managed by this template: any other statements on it will be removed on deploy. When `CiSuffix` is set, the target is the CI bucket this template creates.
 - `OriginBucketName` and `OriginBucketRegion` have empty defaults. Without `CiSuffix`, both must be supplied or the origin domain and bucket policy resource are invalid.
 - CloudFormation cannot delete a non-empty S3 bucket, so the CI origin bucket (versioned) must be emptied, including all object versions, before its stack is deleted.
+- CloudFront only accepts web ACLs with the `CLOUDFRONT` scope, which live in `us-east-1`. A WAFv2 ARN from another region or with `REGIONAL` scope fails when the distribution is created or updated.
 
 ### `cloudformation/stack-config.json` and `cloudformation/parameters.json`
 
 `stack-config.json` has three keys used by CI: `stackName`, `templateFile`, and `parameterFile`. `parameters.json` holds the parameter values for that deployment. Parameter keys are case-sensitive and must match the template exactly.
 
-Current `parameters.json` sets `ProjectName`, `Environment`, and `OriginBucketRegion`. It does not set `OriginBucketName` or `CiSuffix`.
+Current `parameters.json` sets `ProjectName`, `Environment`, and `OriginBucketRegion`. It does not set `OriginBucketName`, `CiSuffix`, or `WebACLId`.
 
 ### `.github/workflows/ci.yaml`
 

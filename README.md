@@ -15,6 +15,8 @@
 <!-- Row 5: Custom Metrics -->
 [![Custom Endpoint](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/bsubhamay/afbe99191e9ad64b76530399a6a8fe20/raw/cfn-nested-aws-cloudfront-distribution.json)](https://gist.github.com/subhamay-bhattacharyya/afbe99191e9ad64b76530399a6a8fe20)
 
+---
+
 This repository contains a nested CloudFormation template that creates a CloudFront distribution in front of an existing S3 origin bucket. The bucket stays private: CloudFront reads it through Origin Access Control (OAC), and the bucket policy allows only that distribution.
 
 ## Overview
@@ -38,6 +40,7 @@ This is a **nested stack template** designed to be invoked from a parent/root Cl
 - ✅ Distribution `Name` tag and comment for easy identification
 - ✅ Optional custom domain names with an ACM certificate (SNI only, TLS 1.2+); the CloudFront default certificate is used otherwise
 - ✅ Optional CI origin bucket, created per `CiSuffix`, for unique CI/CD deployments
+- ✅ Optional AWS WAF web ACL attached to the distribution via `WebACLId`
 
 ## Parameters
 
@@ -54,6 +57,7 @@ This is a **nested stack template** designed to be invoked from a parent/root Cl
 | `PriceClass` | String | `PriceClass_100` | `PriceClass_100`, `PriceClass_200`, or `PriceClass_All` |
 | `AlternateDomainNames` | CommaDelimitedList | `""` | Optional custom domain names (CNAMEs) for the distribution, comma-separated. Requires `AcmCertificateArn` |
 | `AcmCertificateArn` | String | `""` | Optional ACM certificate ARN in `us-east-1` covering `AlternateDomainNames`. Empty uses the CloudFront default certificate |
+| `WebACLId` | String | `""` | Optional AWS WAF web ACL for the distribution. Use the WAFv2 web ACL ARN (`arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>`, CLOUDFRONT scope) or a WAF Classic web ACL ID. Empty attaches no web ACL |
 
 ## Outputs
 
@@ -88,6 +92,27 @@ To serve a custom domain over HTTPS:
 The template sets `SslSupportMethod: sni-only` and `MinimumProtocolVersion: TLSv1.2_2021` when a certificate is supplied. Setting domain names without a certificate fails the stack through a template rule.
 
 The site is served only through CloudFront. The S3 website endpoint is not exposed.
+
+## Web ACL (AWS WAF)
+
+To filter viewer traffic with AWS WAF, pass a web ACL through `WebACLId`. Leave it empty to attach no web ACL.
+
+- **WAFv2 (recommended):** use the web ACL ARN. It must use the `CLOUDFRONT` scope and be created in `us-east-1`, for example `arn:aws:wafv2:us-east-1:123456789012:global/webacl/my-acl/EXAMPLE-ID`.
+- **WAF Classic:** use the web ACL ID.
+
+```bash
+aws cloudformation deploy \
+  --template-file cloudformation/template.yaml \
+  --stack-name cfn-cloudfront-distribution-devl \
+  --parameter-overrides \
+    ProjectName=myproject \
+    OriginBucketName=my-origin-bucket \
+    OriginBucketRegion=us-east-1 \
+    WebACLId=arn:aws:wafv2:us-east-1:123456789012:global/webacl/my-acl/EXAMPLE-ID \
+  --region us-east-1
+```
+
+The template validates the format only. It does not check that the web ACL exists or has the right scope, so CloudFormation reports a bad ID or ARN when it creates the distribution.
 
 ## Usage
 
@@ -175,10 +200,12 @@ The OAC name appends `-oac` to this pattern. When `CiSuffix` is set, `-{CiSuffix
 - **Bucket policy replacement:** When `CiSuffix` is empty, the template creates an `AWS::S3::BucketPolicy` on the existing origin bucket. This replaces the bucket's entire existing policy, so any other statements are removed on deploy. When `CiSuffix` is set, the policy targets the CI bucket the template creates.
 - **Origin endpoint:** The origin uses the S3 REST endpoint, which OAC requires. Do not switch it to the S3 website endpoint.
 - **Custom domains:** Each alternate domain name must not already be attached to another CloudFront distribution, or the stack fails. The certificate must be in `us-east-1` and must cover every alternate domain name.
+- **Web ACL scope:** CloudFront only accepts web ACLs with the `CLOUDFRONT` scope, which live in `us-east-1`. A web ACL from another region or with the `REGIONAL` scope is rejected when the distribution is created or updated.
 
 ## Best Practices Implemented
 
 - ✅ Origin kept private with Origin Access Control
+- ✅ Optional AWS WAF web ACL for filtering viewer traffic
 - ✅ HTTPS-only viewer access
 - ✅ Distribution naming and tagging for environment isolation
 - ✅ TLS 1.2+ (`TLSv1.2_2021`) with SNI-only certificates when custom domains are configured

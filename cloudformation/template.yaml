@@ -73,8 +73,16 @@ Parameters:
     Default: ""
     Description: "Optional CI suffix for unique CI/CD deployments"
 
+  WebACLId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-zA-Z-]*:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9_-]+/[a-f0-9-]+|[a-f0-9-]{36})?$"
+    ConstraintDescription: "Must be empty, a WAFv2 web ACL ARN in us-east-1 (arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>), or a WAF Classic web ACL ID"
+    Description: "Optional AWS WAF web ACL to associate with the distribution. Use the WAFv2 web ACL ARN (created with CLOUDFRONT scope in us-east-1) or a WAF Classic web ACL ID. Leave empty for no web ACL"
+
 Conditions:
   HasCiSuffix: !Not [!Equals [!Ref CiSuffix, '']]
+  HasWebACLId: !Not [!Equals [!Ref WebACLId, '']]
   HasAlternateDomainNames: !Not [!Equals [!Join ['', !Ref AlternateDomainNames], '']]
   HasAcmCertificate: !Not [!Equals [!Ref AcmCertificateArn, '']]
 
@@ -157,6 +165,11 @@ Resources:
         HttpVersion: http2and3
         IPV6Enabled: true
         PriceClass: !Ref PriceClass
+        # Omitted entirely when no web ACL is supplied
+        WebACLId: !If
+          - HasWebACLId
+          - !Ref WebACLId
+          - !Ref AWS::NoValue
         # Omitted entirely when no alternate domain names are supplied
         Aliases: !If
           - HasAlternateDomainNames
